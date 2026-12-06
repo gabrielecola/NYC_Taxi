@@ -1,189 +1,112 @@
 # NYC Taxi Fare Prediction
 
-End-to-end machine learning project that predicts NYC yellow taxi **fare amounts** using a 100k-row sample from the BigQuery public dataset (`tlc_yellow_trips_2022`).
+End-to-end machine learning pipeline that predicts the fare of a New York yellow-cab ride from a 100,000-trip sample of the BigQuery public dataset (`tlc_yellow_trips_2022`). Seven regressors and a voting ensemble are trained, compared and tracked in MLflow.
 
-**Authors:** Gabriele Cola · Swann Etro
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&logo=python&logoColor=white)
+![BigQuery](https://img.shields.io/badge/BigQuery-669DF6?style=flat-square&logo=googlebigquery&logoColor=white)
+![scikit-learn](https://img.shields.io/badge/scikit--learn-F7931E?style=flat-square&logo=scikitlearn&logoColor=white)
+![XGBoost](https://img.shields.io/badge/XGBoost-1B6AC6?style=flat-square)
+![MLflow](https://img.shields.io/badge/MLflow-0194E2?style=flat-square&logo=mlflow&logoColor=white)
 
----
-
-## Table of Contents
-
-1. [Project Structure](#project-structure)
-2. [Prerequisites](#prerequisites)
-3. [Google Cloud Authentication](#google-cloud-authentication)
-4. [Environment Setup](#environment-setup)
-5. [Running the Notebook](#running-the-notebook)
-6. [MLflow Tracking](#mlflow-tracking)
-7. [Models](#models)
+**Authors:** Gabriele Cola, Swann Etro
 
 ---
 
-## Project Structure
+## Results
+
+Test set, 20% hold-out. Lower RMSE and MAE are better; fares are in US dollars.
+
+| Model | RMSE | MAE | R² |
+|---|---:|---:|---:|
+| **XGBoost** | **2.90** | 0.70 | **0.953** |
+| Random Forest | 3.10 | **0.61** | 0.946 |
+| Gradient Boosting | 3.39 | 0.88 | 0.936 |
+| VotingRegressor (ensemble) | 3.64 | 1.41 | 0.925 |
+| MLP | 4.00 | 1.66 | 0.910 |
+| Linear Regression | 5.38 | 2.52 | 0.837 |
+| Ridge | 5.38 | 2.52 | 0.837 |
+| Lasso | 5.42 | 2.53 | 0.835 |
+
+Tree ensembles clearly beat the linear baselines: XGBoost has the lowest RMSE, Random Forest the lowest MAE. A `RandomizedSearchCV` on Ridge does not move it past the linear ceiling (test RMSE 5.38). True-vs-predicted plots for every model are in `plots_*/`.
+
+---
+
+## Pipeline
+
+| Step | What happens | Module |
+|---|---|---|
+| 1. Import | Pulls 100k random trips from BigQuery | `data_loader.py` |
+| 2. Pre-processing | Type conversion, NA imputation, outlier removal on trip distance (1st–99th percentile) | `pre_processing.py` |
+| 3. EDA | Distributions, peak hours, seasonality, anomalies, correlation heatmap | notebook |
+| 4. Feature engineering | Temporal features, label encoding, 80/20 split, `StandardScaler` | `feature_engineering.py` |
+| 5. Modelling | Trains 7 models and a `VotingRegressor`, reports RMSE, MAE, R² | `modelling.py` |
+| 6. Tracking | Logs runs, metrics, plots and serialised models to MLflow | `mlflow_tracking.py` |
+
+All constants (BigQuery table, columns, hyperparameters, split) live in one place: `Functions/config.py`.
+
+---
+
+## Project structure
 
 ```
 NYC_Taxi/
-├── NYC_Taxi2.ipynb          # Main notebook (orchestrator)
+├── NYC_Taxi2.ipynb            # Main notebook (orchestrator)
 ├── Functions/
-│   ├── config.py            # All constants: BQ project, columns, hyperparameters
-│   ├── data_loader.py       # BigQuery loading logic
-│   ├── pre_processing.py    # Type conversion, NA imputation, outlier removal
-│   ├── feature_engineering.py  # Temporal features, label encoding, train/test split
-│   ├── modelling.py         # Model building, training, evaluation
-│   └── mlflow_tracking.py   # MLflow logging helpers
-├── Data/                    # Local data files (if any)
-├── mlruns/                  # MLflow run artifacts (auto-generated)
-├── requirements.txt
-└── README.md
+│   ├── config.py              # BQ project, columns, hyperparameters
+│   ├── data_loader.py         # BigQuery loading
+│   ├── pre_processing.py      # Types, NA imputation, outliers
+│   ├── feature_engineering.py # Temporal features, encoding, split
+│   ├── modelling.py           # Build, train, evaluate
+│   └── mlflow_tracking.py     # MLflow logging helpers
+├── plots_*/                   # True-vs-predicted plots and metrics summary
+├── cleanup_mlruns.sh          # Removes old MLflow runs
+└── requirements.txt
 ```
 
 ---
 
-## Prerequisites
+## Getting started
 
-- [Anaconda / Miniconda](https://docs.conda.io/en/latest/miniconda.html)
-- [Google Cloud SDK (`gcloud`)](https://cloud.google.com/sdk/docs/install)
-- A Google Cloud project with the **BigQuery API enabled**
+### Prerequisites
 
----
+- [Miniconda](https://docs.conda.io/en/latest/miniconda.html) or Anaconda
+- [Google Cloud SDK](https://cloud.google.com/sdk/docs/install) (`gcloud`)
+- A Google Cloud project with the BigQuery API enabled
 
-## Google Cloud Authentication
-
-The notebook reads data directly from BigQuery. You need to authenticate your local machine before running it.
-
-### 1. Install the Google Cloud SDK
-
-Follow the official guide for your OS: https://cloud.google.com/sdk/docs/install
-
-Verify the installation:
+### 1. Authenticate with Google Cloud
 
 ```bash
-gcloud --version
+gcloud auth login                         # sign in
+gcloud auth application-default login     # credentials used by the Python client
+gcloud config set project <your-project-id>
+bq ls bigquery-public-data:new_york_taxi_trips   # should list tlc_yellow_trips_2022
 ```
 
-### 2. Log in to your Google account
+Set the same project id in `BQ_PROJECT` inside `Functions/config.py`.
 
-```bash
-gcloud auth login
-```
+> `google.auth.exceptions.DefaultCredentialsError` means the `application-default login` step was skipped.
 
-A browser window will open. Sign in with the Google account that has access to the BigQuery project.
-
-### 3. Set up Application Default Credentials (ADC)
-
-This is what the Python BigQuery client uses internally:
-
-```bash
-gcloud auth application-default login
-```
-
-Again, a browser window will open. After completing this step, credentials are saved locally and the notebook will pick them up automatically — no service account key needed.
-
-### 4. Set your default project
-
-```bash
-gcloud config set project nyc-taxi-project-455608
-```
-
-### 5. Verify access
-
-```bash
-bq ls bigquery-public-data:new_york_taxi_trips
-```
-
-You should see a list of tables including `tlc_yellow_trips_2022`.
-
-> **Common error:** `google.auth.exceptions.DefaultCredentialsError`
-> → You skipped step 3. Run `gcloud auth application-default login` and retry.
-
----
-
-## Environment Setup
-
-### 1. Create the conda environment
+### 2. Create the environment
 
 ```bash
 conda create -n NYC_Taxi python=3.11 -y
 conda activate NYC_Taxi
-```
-
-### 2. Install dependencies
-
-```bash
 pip install -r requirements.txt
-```
-
-### 3. Install packages not in requirements.txt
-
-```bash
 pip install db_dtypes mlflow xgboost lightgbm
-```
-
-> `db_dtypes` is required by the BigQuery client to parse certain column types into pandas.
-
-### 4. Register the kernel with Jupyter
-
-```bash
 python -m ipykernel install --user --name NYC_Taxi --display-name "Python (NYC_Taxi)"
 ```
 
-### 5. Select the kernel in VS Code
+`db_dtypes` is needed by the BigQuery client to parse some column types into pandas.
 
-`Cmd+Shift+P` → **Python: Select Interpreter** → pick `NYC_Taxi`
+### 3. Run
 
----
+Open `NYC_Taxi2.ipynb`, select the `NYC_Taxi` kernel and run all cells.
 
-## Running the Notebook
-
-Open `NYC_Taxi2.ipynb` and run all cells top to bottom. The notebook is organised into six sections:
-
-| Section | What happens |
-|---------|-------------|
-| **0. Libraries** | Imports and loads all custom modules from `Functions/` |
-| **1. Importing** | Pulls 100k random rows from BigQuery |
-| **2. Pre-Processing** | Type conversion → NA imputation → outlier removal |
-| **3. EDA** | Distributions, peak hours, seasonality, anomaly detection, correlation heatmap |
-| **4. Feature Engineering** | Temporal features, label encoding, train/test split, StandardScaler |
-| **5. Model Training** | Trains 7 models + VotingRegressor, prints RMSE / MAE / R² summary |
-| **6. Model Tracking** | Logs all runs, metrics, plots and serialised models to MLflow |
-
----
-
-## MLflow Tracking
-
-After running section 6, launch the MLflow UI to compare runs:
+### 4. Compare runs in MLflow
 
 ```bash
-mlflow ui
+mlflow ui          # then open http://localhost:5000
+bash cleanup_mlruns.sh   # optional: remove old runs
 ```
 
-Then open [http://localhost:5000](http://localhost:5000) in your browser.
-
-Each run logs:
-- **Metrics:** RMSE, MAE, R²
-- **Parameters:** model hyperparameters
-- **Artifacts:** True-vs-Predicted scatter plots, serialised model files
-- **Parent run:** surfaces the best model name and its RMSE at a glance
-
-To clean up old MLflow runs:
-
-```bash
-bash cleanup_mlruns.sh
-```
-
----
-
-## Models
-
-| Model | Library |
-|-------|---------|
-| Linear Regression | scikit-learn |
-| Ridge Regression | scikit-learn |
-| Lasso Regression | scikit-learn |
-| Random Forest | scikit-learn |
-| Gradient Boosting | scikit-learn |
-| MLP Neural Network | scikit-learn |
-| XGBoost | xgboost |
-| **VotingRegressor** (ensemble) | scikit-learn |
-
-The best single model from the initial runs is **Gradient Boosting**, with the **VotingRegressor** ensemble close behind.
-Section 5.2 also performs a `RandomizedSearchCV` hyperparameter search on Ridge Regression specifically, and saves the best estimator to `ridge_best_model.pkl`.
+Each run logs RMSE, MAE and R², the model hyperparameters, true-vs-predicted plots and the serialised model. The parent run shows the best model and its RMSE.
